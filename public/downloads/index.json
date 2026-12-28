@@ -38,5 +38,13 @@
     "police_station": "Fatapur PS",
     "fir_no": "67/26",
     "updated_at": "2026-12-28 18:37:25 UTC"
+  },
+  "sheohar|piprahips|410/26": {
+    "file": "./downloads/Sheohar_Piprahi_PS_410_26.html",
+    "status": "html_snapshot",
+    "district": "Sheohar",
+    "police_station": "Piprahi PS",
+    "fir_no": "410/26",
+    "updated_at": "2026-12-28 19:08:16 UTC"
   }
 }
