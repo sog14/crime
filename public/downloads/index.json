@@ -6,5 +6,13 @@
     "police_station": "Sheohar PS",
     "fir_no": "01/1998",
     "updated_at": "2026-12-28 20:01:16 UTC"
+  },
+  "sheohar|sheoharps|261/26": {
+    "file": "./downloads/Sheohar_Sheohar_PS_261_26.html",
+    "status": "html_snapshot",
+    "district": "Sheohar",
+    "police_station": "Sheohar PS",
+    "fir_no": "261/26",
+    "updated_at": "2026-12-28 20:17:48 UTC"
   }
 }
