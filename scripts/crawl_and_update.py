@@ -56,6 +56,7 @@ PUBLIC_DATA_DIR = Path("public/data")
 FIRS_JSON = PUBLIC_DATA_DIR / "firs.json"
 META_JSON = PUBLIC_DATA_DIR / "meta.json"
 GEO_CACHE_JSON = DATA_DIR / "geocode_cache.json"
+KNOWN_KEYS_JSON = DATA_DIR / "known_firs.json"
 
 
 # ---------------------------------------------------------------------------
@@ -73,9 +74,24 @@ def parse_fir_date_iso(fir_date: str) -> str:
     return text
 
 
+def _extract_year_str(fir_date: str, fir_no: str = "") -> str:
+    m = re.search(r"\b(20\d{2})\b", str(fir_date or ""))
+    if m:
+        return m.group(1)
+    m2 = re.search(r"/\s*(20\d{2})\b", str(fir_no or ""))
+    if m2:
+        return m2.group(1)
+    m3 = re.search(r"/\s*(\d{2})\b", str(fir_no or ""))
+    if m3:
+        yy = int(m3.group(1))
+        return str(2000 + yy if yy <= 35 else 1900 + yy)
+    return ""
+
 def make_key(district: str, ps: str, fir_no: str, fir_date: str) -> str:
-    norm = lambda s: re.sub(r"\s+", " ", str(s or "").strip().lower())
-    return "|".join([norm(district), norm(ps), norm(fir_no), norm(fir_date)[:10]])
+    d_norm = re.sub(r"\s+", "", str(district or "").strip().lower())
+    f_norm = re.sub(r"[^a-z0-9/]", "", str(fir_no or "").strip().lower())
+    yr = _extract_year_str(fir_date, fir_no)
+    return f"{d_norm}|{f_norm}|{yr}"
 
 
 def clean_address_query(address: str, ps_name: str, district: str) -> str:
@@ -147,7 +163,6 @@ def fetch_existing_supabase_keys(district: str) -> Set[str]:
                 headers={**sb_headers(), "Range": f"{offset}-{offset + page_size - 1}"},
                 params={
                     "select": "district_name,police_station,fir_no,fir_date",
-                    "district_name": f"eq.{district}",
                 },
                 timeout=30,
             )
@@ -183,7 +198,7 @@ def insert_supabase_batch(records: List[Dict]) -> int:
         try:
             r = requests.post(
                 f"{SUPABASE_URL}/rest/v1/crime_records",
-                headers={**sb_headers(), "Prefer": "return=minimal"},
+                headers={**sb_headers(), "Prefer": "return=minimal,resolution=ignore-duplicates"},
                 data=json.dumps(chunk),
                 timeout=30,
             )
@@ -321,7 +336,13 @@ def main():
 
     # 1. Load existing dedup keys from Supabase + local cache
     existing_keys = fetch_existing_supabase_keys(DISTRICT)
-    print(f"[INFO] Loaded {len(existing_keys)} existing {DISTRICT} keys from Supabase.")
+    if KNOWN_KEYS_JSON.exists():
+        try:
+            local_keys = set(json.loads(KNOWN_KEYS_JSON.read_text(encoding="utf-8")))
+            existing_keys.update(local_keys)
+        except Exception:
+            pass
+    print(f"[INFO] Loaded {len(existing_keys)} unique existing FIR keys (Supabase + local cache).")
 
     geo_cache: Dict[str, Dict] = {}
     if GEO_CACHE_JSON.exists():
@@ -394,6 +415,7 @@ def main():
 
     # 5. Persist GPS cache & Vite public/data/meta.json for the website UI
     GEO_CACHE_JSON.write_text(json.dumps(geo_cache, ensure_ascii=False), encoding="utf-8")
+    KNOWN_KEYS_JSON.write_text(json.dumps(sorted(existing_keys), ensure_ascii=False), encoding="utf-8")
     mapped_in_run = sum(1 for r in new_records if r.get("latitude") is not None)
     meta = {
         "district": DISTRICT,
