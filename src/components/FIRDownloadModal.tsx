@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Download, RefreshCw, CheckCircle2, AlertCircle, Printer, X } from 'lucide-react';
+import { Download, RefreshCw, CheckCircle2, AlertCircle, Printer, X, ExternalLink, Zap, Server } from 'lucide-react';
 import { format } from 'date-fns';
 import { FIRData } from '../types';
 import { flexibleParseDate } from '../utils/crimeUtils';
@@ -9,6 +9,7 @@ const GH_REPO = 'crime';
 const GH_WORKFLOW = 'download_fir.yml';
 const GH_BRANCH = 'main';
 const TOKEN_KEY = 'sog14_crime_gh_token';
+const SCRB_BASE_URL = 'https://scrb.bihar.gov.in/FIRiew.aspx';
 
 function lookupKey(district: string, ps: string, firNo: string): string {
   const norm = (s: string) => String(s || '').trim().toLowerCase().replace(/\s+/g, '');
@@ -27,6 +28,7 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
   const [isBusy, setIsBusy] = useState(false);
 
   const key = lookupKey(fir.district, fir.policeStation, fir.firNo);
+  const scrbAutoUrl = `${SCRB_BASE_URL}?auto_dist=${encodeURIComponent(fir.district || '')}&auto_ps=${encodeURIComponent(fir.policeStation || '')}&auto_fir=${encodeURIComponent(fir.firNo || '')}`;
 
   const checkIndex = async (): Promise<string | null> => {
     try {
@@ -40,7 +42,7 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
       }
       if (entry && entry.status === 'not_found') {
         setKind('err');
-        setStatus('Last automated SCRB check did not find this FIR.');
+        setStatus('Last server check did not find this FIR.');
       }
     } catch {
       // index not yet generated
@@ -52,8 +54,21 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
     checkIndex();
   }, [key]);
 
-  const handleAutoDownload = async () => {
-    // 1. If already fetched previously, open/download instantly!
+  const handleDirectSCRBRedirect = () => {
+    if (cachedUrl) {
+      window.open(cachedUrl, '_blank', 'noopener,noreferrer');
+      setKind('ok');
+      setStatus('Opened previously cached official SCRB FIR copy.');
+      return;
+    }
+    window.open(scrbAutoUrl, '_blank', 'noopener,noreferrer');
+    setKind('ok');
+    setStatus(
+      `Redirected to SCRB Bihar for FIR ${fir.firNo} (${fir.policeStation}, ${fir.district}). With the Auto-Download Userscript installed, District, PS, Search & Download run automatically.`
+    );
+  };
+
+  const handleServerFallback = async () => {
     const existing = cachedUrl || (await checkIndex());
     if (existing) {
       window.open(existing, '_blank', 'noopener,noreferrer');
@@ -62,7 +77,6 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
       return;
     }
 
-    // 2. Otherwise trigger GitHub Actions download_fir.yml automatically (zero manual search!)
     let token = localStorage.getItem(TOKEN_KEY) || '';
     if (!token) {
       const entered = window.prompt(
@@ -77,7 +91,7 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
 
     setIsBusy(true);
     setKind('running');
-    setStatus(`Auto-searching SCRB Bihar for FIR ${fir.firNo} (${fir.policeStation}, ${fir.district})...`);
+    setStatus(`Starting GitHub Actions fallback for FIR ${fir.firNo}...`);
 
     const firYear = fir.year ? String(fir.year) : '';
     try {
@@ -107,7 +121,7 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
         throw new Error(`GitHub API ${res.status}: ${msg.slice(0, 140)}`);
       }
 
-      setStatus('SCRB downloader started in GitHub Actions! Waiting for file (no manual search needed)...');
+      setStatus('Server fallback started in GitHub Actions! Polling for completion...');
       let attempts = 0;
       const timer = window.setInterval(async () => {
         attempts += 1;
@@ -127,7 +141,6 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
             window.clearInterval(timer);
             if (run.conclusion === 'success') {
               setStatus('Download committed! Waiting for GitHub Pages to serve file...');
-              // Wait briefly for Pages deployment and auto-open
               let tries = 0;
               const waitPages = window.setInterval(async () => {
                 tries += 1;
@@ -142,16 +155,16 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
                   window.clearInterval(waitPages);
                   setIsBusy(false);
                   setKind('ok');
-                  setStatus('Finished on GitHub Actions! Click the button again in a few seconds to open.');
+                  setStatus('Finished on GitHub Actions! Click again in a few seconds to open.');
                 }
               }, 8000);
             } else {
               setIsBusy(false);
               setKind('err');
-              setStatus(`Automated download ended with: ${run.conclusion}. Check GitHub Actions logs.`);
+              setStatus(`Server fallback ended with: ${run.conclusion}. Try the direct SCRB redirect instead.`);
             }
           } else if (run) {
-            setStatus(`Automated SCRB fetch in progress (${run.status})... check #${attempts}`);
+            setStatus(`Server fetch in progress (${run.status})... check #${attempts}`);
           }
         } catch {
           // ignore transient poll hiccup
@@ -164,7 +177,7 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
     } catch (err: any) {
       setIsBusy(false);
       setKind('err');
-      setStatus(err?.message || 'Could not start automated FIR download.');
+      setStatus(err?.message || 'Could not start server fallback download.');
     }
   };
 
@@ -238,6 +251,29 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
             <p className="text-xs">{fir.address || 'N/A'}</p>
           </div>
 
+          {/* 1-time Tampermonkey Auto-Fill Helper */}
+          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 text-[11px] text-amber-900 space-y-1">
+            <div className="font-bold flex items-center gap-1.5">
+              <Zap size={13} className="text-amber-600 shrink-0" />
+              One-Time Browser Setup for Full SCRB Auto-Select &amp; Download
+            </div>
+            <p className="text-amber-800/90 leading-relaxed">
+              Due to browser security (Same-Origin Policy), one website cannot click dropdowns inside{' '}
+              <span className="font-mono">scrb.bihar.gov.in</span> directly. Install the tiny{' '}
+              <a
+                href="./downloads/scrb_auto_fir.user.js"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="underline font-bold text-amber-950 hover:text-amber-700"
+              >
+                SCRB Auto-FIR Userscript
+              </a>{' '}
+              once in Tampermonkey (Chrome/Edge) — after that, clicking the green button below opens SCRB, selects{' '}
+              <strong>{fir.district}</strong> → <strong>{fir.policeStation}</strong>, searches{' '}
+              <strong>{fir.firNo}</strong>, and downloads automatically.
+            </p>
+          </div>
+
           {status && (
             <div
               className={`flex items-center gap-2 text-xs px-3 py-2 rounded-xl border ${
@@ -258,22 +294,31 @@ export function FIRDownloadModal({ fir, onClose }: FIRDownloadModalProps) {
 
         <div className="bg-zinc-50 px-6 py-4 flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100">
           <button
-            onClick={handleAutoDownload}
-            disabled={isBusy}
-            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            onClick={handleDirectSCRBRedirect}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
           >
-            {isBusy ? <RefreshCw size={14} className="animate-spin" /> : <Download size={14} />}
-            {cachedUrl ? 'Open Downloaded Official FIR' : 'Auto-Download Official FIR (SCRB)'}
+            <Zap size={14} />
+            {cachedUrl ? 'Open Cached Official FIR' : 'Auto-Redirect & Download on SCRB'}
+            {!cachedUrl && <ExternalLink size={12} />}
+          </button>
+          <button
+            onClick={handleServerFallback}
+            disabled={isBusy}
+            title="Optional background fetch via GitHub Actions"
+            className="px-3 py-2 bg-zinc-200 hover:bg-zinc-300 disabled:opacity-60 text-zinc-800 rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            {isBusy ? <RefreshCw size={13} className="animate-spin" /> : <Server size={13} />}
+            Server Fallback
           </button>
           <button
             onClick={handleDownloadCSV}
-            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Download size={14} /> CSV
           </button>
           <button
             onClick={() => window.print()}
-            className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Printer size={14} /> Print / PDF
           </button>
