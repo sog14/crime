@@ -1,0 +1,68 @@
+name: Auto Download Single FIR from SCRB
+
+on:
+  workflow_dispatch:
+    inputs:
+      district:
+        description: "District name (e.g., Sitamarhi)"
+        required: true
+      police_station:
+        description: "Police Station name"
+        required: true
+      fir_no:
+        description: "FIR Number (e.g., 12/25)"
+        required: true
+      year:
+        description: "FIR Year (optional, e.g., 2025)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+concurrency:
+  group: scrb-single-fir-dl
+  cancel-in-progress: false
+
+jobs:
+  download-fir:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Set up Chrome (headless Selenium)
+        uses: browser-actions/setup-chrome@v1
+
+      - name: Install Python dependencies
+        run: |
+          pip install --upgrade pip
+          pip install selenium beautifulsoup4 lxml requests
+
+      - name: Search & download official FIR from SCRB Bihar
+        env:
+          DL_DISTRICT: ${{ github.event.inputs.district }}
+          DL_PS: ${{ github.event.inputs.police_station }}
+          DL_FIR_NO: ${{ github.event.inputs.fir_no }}
+          DL_YEAR: ${{ github.event.inputs.year }}
+        run: |
+          python scripts/download_single_fir.py
+
+      - name: Commit downloaded FIR to public/downloads
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add public/downloads/
+          if git diff --cached --quiet; then
+            echo "No new downloaded FIR file to commit."
+          else
+            git commit -m "chore: auto-download FIR ${{ github.event.inputs.fir_no }} (${{ github.event.inputs.district }})"
+            git push
+          fi
