@@ -1,4 +1,4 @@
-import { isValid, parseISO, format, getYear, parse } from 'date-fns';
+import { isValid, parseISO, parse } from 'date-fns';
 import { CrimeCategory } from "../types";
 
 /**
@@ -45,12 +45,24 @@ export function flexibleParseDate(dateStr: string): Date | null {
 }
 
 /**
- * Maps IPC and BNS sections to crime categories.
+ * Maps IPC, BNS, NDPS, and Arms Act sections to crime categories.
  */
 export function categorizeCrime(sections: string, year?: number): CrimeCategory {
-  const s = sections.toLowerCase();
+  const s = (sections || '').toLowerCase();
   const isBNS = s.includes('bns') || (year !== undefined && year >= 2025);
   const isIPC = s.includes('ipc') || (year !== undefined && year < 2024);
+
+  // Organized Crime: BNS 111
+  if (
+    s.includes('organized crime') ||
+    s.includes('organised crime') ||
+    s.includes('crime syndicate') ||
+    /\b111\s*\(\s*\d+\s*\)/.test(s) ||
+    (isBNS && /\b111\b/.test(s)) ||
+    /\bbns\s*[-/]?\s*111\b/.test(s)
+  ) {
+    return 'Organized Crime';
+  }
   
   // 1. Murder: IPC 302, BNS 103
   if (s.includes('murder')) return 'Murder';
@@ -60,10 +72,8 @@ export function categorizeCrime(sections: string, year?: number): CrimeCategory 
   } else if (isIPC && !s.includes('bns')) {
     if (/\b302\b/.test(s)) return 'Murder';
   } else {
-    // If ambiguous or no law specified, check both
-    // But if it's 2025 and they wrote 302, it's likely snatching (Theft)
     if (year !== undefined && year >= 2025 && /\b302\b/.test(s)) {
-      // Fall through to theft
+      // Fall through to theft (BNS 302 = Snatching)
     } else if (/\b(103|302)\b/.test(s)) {
       return 'Murder';
     }
@@ -77,7 +87,7 @@ export function categorizeCrime(sections: string, year?: number): CrimeCategory 
     if (/\b304\b/.test(s)) return 'Culpable Homicide';
   }
 
-  // 4. Dacoity: IPC 395, 396, BNS 310(2), 311
+  // 3. Dacoity: IPC 395, 396, BNS 310(2), 311
   if (s.includes('dacoity')) return 'Dacoity';
   if (isBNS) {
     if (/\b311\b/.test(s) || s.includes('310(2)')) return 'Dacoity';
@@ -85,7 +95,7 @@ export function categorizeCrime(sections: string, year?: number): CrimeCategory 
     if (/\b(395|396)\b/.test(s)) return 'Dacoity';
   }
   
-  // 3. Robbery: IPC 392, 394, BNS 309, 310
+  // 4. Robbery / Loot: IPC 392, 394, BNS 309, 310
   if (s.includes('robbery') || s.includes('loot')) return 'Robbery';
   if (isBNS) {
     if (/\b(309|310)\b/.test(s)) return 'Robbery';
@@ -108,12 +118,31 @@ export function categorizeCrime(sections: string, year?: number): CrimeCategory 
   } else {
     if (/\b364a\b/.test(s)) return 'Ransom';
   }
+
+  // 7. NDPS Act
+  if (
+    /\bn\.?\s*d\.?\s*p\.?\s*s\.?\b/.test(s) ||
+    s.includes('narcotic') ||
+    s.includes('psychotropic') ||
+    /\b(?:8\s*\(\s*c\s*\)|20\s*\(\s*b\s*\)|21\s*\(\s*[abc]\s*\)|22\s*\(\s*[abc]\s*\))\b/.test(s)
+  ) {
+    return 'NDPS';
+  }
+
+  // 8. Arms Act
+  if (
+    /\barms\s*act\b/.test(s) ||
+    /\b25\s*\(\s*1\s*[-–]?\s*[a-cb]\s*\)/.test(s) ||
+    /\b(?:25|26|27|35)\s*(?:of\s*)?arms\b/.test(s)
+  ) {
+    return 'Arms Act';
+  }
   
-  // 7. Theft: IPC 379, BNS 303
+  // 9. Theft: IPC 379, BNS 303 (and BNS 302 snatching)
   if (s.includes('theft')) return 'Theft';
   if (isBNS) {
     if (/\b303\b/.test(s)) return 'Theft';
-    if (/\b302\b/.test(s)) return 'Theft'; // Snatching (BNS 302)
+    if (/\b302\b/.test(s)) return 'Theft';
   } else {
     if (/\b379\b/.test(s)) return 'Theft';
   }
