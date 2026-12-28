@@ -611,57 +611,133 @@ export default function App() {
     const rowKey = item.id || `${item.district}|${item.policeStation}|${item.firNo}`;
     setFetchingGpsId(rowKey);
     try {
-      const cleanAddr = String(item.address || '')
-        .replace(/\b(P\.?S\.?|Distt\.?|District|PIN[-:\s]*\d{6}|Bihar|India)\b/gi, ' ')
-        .replace(/[\s,]+/g, ' ')
-        .trim();
-      const queries = [
-        [cleanAddr, item.policeStation, item.district, 'Bihar, India'].filter(Boolean).join(', '),
-        [item.policeStation, item.district, 'Bihar, India'].filter(Boolean).join(', '),
-      ];
-
       let lat: number | null = null;
       let lng: number | null = null;
       let sourceLabel = '';
 
-      for (const q of queries) {
-        if (!q.trim()) continue;
+      const rawAddr = String(item.address || '').trim();
+      const rawDist = String(item.district || '').trim();
+      const rawPS = String(item.policeStation || '').trim();
+
+      // 0. If address itself already contains numeric coordinates (e.g., 26.5944, 85.4843)
+      const coordMatch = rawAddr.match(/\b(2[0-9]\.\d{3,})\s*[,\s]\s*(8[0-9]\.\d{3,})\b/);
+      if (coordMatch) {
+        lat = parseFloat(coordMatch[1]);
+        lng = parseFloat(coordMatch[2]);
+        sourceLabel = 'Address Coordinates';
+      }
+
+      // Clean Bihar rural address noise (Vill, Ward, PO, S/O, Tola, PS, Distt, PIN...)
+      const cleanAddr = rawAddr
+        .replace(/\b(vill(age)?|at|p\.?o\.?|post|p\.?s\.?|thana|ward\s*(no\.?)?\s*\d*|house\s*(no\.?)?\s*\d*|s\/o|w\/o|d\/o|c\/o|tola|mohalla|anchal|prakhand|block|distt?\.?|district|pin[-:\s]*\d{6}|bihar|india)\b/gi, ' ')
+        .replace(/[-–—:;()]+/g, ' ')
+        .replace(/\s+,/g, ',')
+        .replace(/,{2,}/g, ',')
+        .replace(/\s{2,}/g, ' ')
+        .replace(/^[ ,.]+|[ ,.]+$/g, '')
+        .trim();
+
+      // Clean Police Station name to bare town/locality name (strip "PS", "Sadar", "Mahila", etc.)
+      const cleanPS = rawPS
+        .replace(/\b(p\.?s\.?|o\.?p\.?|police\s*station|thana|sadar|town|mahila|traffic|sc\s*\/\s*st|cyber|rail|grp)\b/gi, ' ')
+        .replace(/\s{2,}/g, ' ')
+        .trim();
+
+      // Extract first short locality/village chunk before comma
+      const firstChunk = cleanAddr.split(',')[0]?.trim().split(' ').slice(0, 3).join(' ') || '';
+
+      // Progressive fallback queries: full -> village -> PS town -> district center
+      const querySteps: Array<{ q: string; level: string }> = [];
+      const seenQ = new Set<string>();
+      const pushQ = (parts: string[], level: string) => {
+        const q = parts.map(x => x.trim()).filter(Boolean).join(', ');
+        const key = q.toLowerCase();
+        if (q && !seenQ.has(key)) {
+          seenQ.add(key);
+          querySteps.push({ q, level });
+        }
+      };
+
+      if (cleanAddr) pushQ([cleanAddr.slice(0, 90), cleanPS, rawDist, 'Bihar', 'India'], 'Address');
+      if (firstChunk && firstChunk.length >= 3) pushQ([firstChunk, rawDist, 'Bihar', 'India'], 'Village/Locality');
+      if (cleanPS && cleanPS.length >= 3) pushQ([cleanPS, rawDist, 'Bihar', 'India'], 'Police Station Town');
+      if (rawDist) pushQ([rawDist, 'Bihar', 'India'], 'District Center');
+
+      const tryGeocode = async (q: string): Promise<{ lat: number; lng: number; provider: string } | null> => {
+        // Provider 1: Google Maps Geocoding API (when valid key is configured)
         if (hasValidKey) {
           try {
             const gRes = await fetch(
-              `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&key=${API_KEY}`
+              `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&region=in&key=${API_KEY}`
             );
             const gData = await gRes.json();
             const loc = gData?.results?.[0]?.geometry?.location;
             if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
-              lat = loc.lat;
-              lng = loc.lng;
-              sourceLabel = 'Google Maps';
-              break;
+              return { lat: loc.lat, lng: loc.lng, provider: 'Google Maps' };
             }
           } catch {
-            // fall through to Nominatim
+            // continue to free fallbacks
           }
         }
+
+        // Provider 2: Photon (Komoot OpenStreetMap — fuzzy matching & reliable browser CORS)
+        try {
+          const pRes = await fetch(
+            `https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=1`
+          );
+          if (pRes.ok) {
+            const pData = await pRes.json();
+            const coords = pData?.features?.[0]?.geometry?.coordinates;
+            if (Array.isArray(coords) && coords.length >= 2) {
+              const pLng = Number(coords[0]);
+              const pLat = Number(coords[1]);
+              // Sanity check: roughly inside India bounds
+              if (!Number.isNaN(pLat) && !Number.isNaN(pLng) && pLat >= 6 && pLat <= 38 && pLng >= 68 && pLng <= 98) {
+                return { lat: pLat, lng: pLng, provider: 'Photon/OSM' };
+              }
+            }
+          }
+        } catch {
+          // continue to Nominatim
+        }
+
+        // Provider 3: OpenStreetMap Nominatim
         try {
           const nRes = await fetch(
             `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`,
             { headers: { Accept: 'application/json' } }
           );
-          const nData = await nRes.json();
-          if (Array.isArray(nData) && nData[0]?.lat && nData[0]?.lon) {
-            lat = parseFloat(nData[0].lat);
-            lng = parseFloat(nData[0].lon);
-            sourceLabel = 'OpenStreetMap';
-            break;
+          if (nRes.ok) {
+            const nData = await nRes.json();
+            if (Array.isArray(nData) && nData[0]?.lat && nData[0]?.lon) {
+              return { lat: parseFloat(nData[0].lat), lng: parseFloat(nData[0].lon), provider: 'Nominatim/OSM' };
+            }
           }
         } catch {
-          // try next fallback query
+          // try next query step
+        }
+
+        return null;
+      };
+
+      if (lat === null || lng === null) {
+        for (const step of querySteps) {
+          const hit = await tryGeocode(step.q);
+          if (hit) {
+            lat = hit.lat;
+            lng = hit.lng;
+            sourceLabel = `${hit.provider} • ${step.level}`;
+            break;
+          }
         }
       }
 
       if (lat === null || lng === null || Number.isNaN(lat) || Number.isNaN(lng)) {
-        window.alert(`Could not automatically find GPS coordinates for FIR ${item.firNo}.`);
+        window.alert(
+          `Could not automatically find GPS for FIR ${item.firNo}.\n` +
+          `Tried: ${querySteps.map(s => s.q).join(' | ')}\n` +
+          `Please check internet connection or pick location manually in Edit.`
+        );
         return;
       }
 
