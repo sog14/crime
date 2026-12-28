@@ -1,9 +1,9 @@
 {
   "district": "Sheohar",
-  "last_updated_utc": "2026-12-28 20:13:47 UTC",
+  "last_updated_utc": "2026-12-28 20:26:21 UTC",
   "total_scraped_last_run": 18413,
-  "total_known_keys": 17894,
-  "new_added_last_run": 17892,
+  "total_known_keys": 17896,
+  "new_added_last_run": 0,
   "skipped_duplicates_last_run": 0,
   "new_geocoded_last_run": 0,
   "failed_stations": [],
