@@ -329,6 +329,8 @@ export default function App() {
   const [editingRecord, setEditingRecord] = useState<FIRData | null>(null);
   const [viewingFIR, setViewingFIR] = useState<FIRData | null>(null);
   const [isFiltersOpen, setIsFiltersOpen] = useState(true);
+  const [reportSort, setReportSort] = useState<'date_desc' | 'date_asc' | 'fir_asc' | 'fir_desc'>('date_desc');
+  const [fetchingGpsId, setFetchingGpsId] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [activePopup, setActivePopup] = useState<FIRData | null>(null);
   const [debugInfo, setDebugInfo] = useState<string | null>(null);
@@ -568,6 +570,125 @@ export default function App() {
       );
     });
   }, [data, selectedYears, selectedMonths, selectedDistricts, selectedPoliceStations, selectedCategories, searchQuery]);
+
+  const sortedReportData = useMemo(() => {
+    const arr = [...filteredData];
+    const getTime = (d: FIRData) => {
+      const parsed = flexibleParseDate(d.firDate);
+      return parsed ? parsed.getTime() : 0;
+    };
+    const parseFirParts = (firNo: string) => {
+      const s = String(firNo || '').trim();
+      const nums = s.match(/\d+/g);
+      if (nums && nums.length >= 2) {
+        let yr = parseInt(nums[1], 10);
+        if (yr < 100) yr += 2000;
+        return { num: parseInt(nums[0], 10), year: yr, raw: s };
+      }
+      if (nums && nums.length === 1) {
+        return { num: parseInt(nums[0], 10), year: 0, raw: s };
+      }
+      return { num: Number.MAX_SAFE_INTEGER, year: 0, raw: s };
+    };
+
+    arr.sort((a, b) => {
+      if (reportSort === 'date_desc') return getTime(b) - getTime(a);
+      if (reportSort === 'date_asc') return getTime(a) - getTime(b);
+      const pa = parseFirParts(a.firNo);
+      const pb = parseFirParts(b.firNo);
+      const cmp =
+        pa.year !== pb.year && pa.year && pb.year
+          ? pa.year - pb.year
+          : pa.num !== pb.num
+          ? pa.num - pb.num
+          : pa.raw.localeCompare(pb.raw, undefined, { numeric: true, sensitivity: 'base' });
+      return reportSort === 'fir_asc' ? cmp : -cmp;
+    });
+    return arr;
+  }, [filteredData, reportSort]);
+
+  const handleFetchGPSForRow = async (item: FIRData) => {
+    const rowKey = item.id || `${item.district}|${item.policeStation}|${item.firNo}`;
+    setFetchingGpsId(rowKey);
+    try {
+      const cleanAddr = String(item.address || '')
+        .replace(/\b(P\.?S\.?|Distt\.?|District|PIN[-:\s]*\d{6}|Bihar|India)\b/gi, ' ')
+        .replace(/[\s,]+/g, ' ')
+        .trim();
+      const queries = [
+        [cleanAddr, item.policeStation, item.district, 'Bihar, India'].filter(Boolean).join(', '),
+        [item.policeStation, item.district, 'Bihar, India'].filter(Boolean).join(', '),
+      ];
+
+      let lat: number | null = null;
+      let lng: number | null = null;
+      let sourceLabel = '';
+
+      for (const q of queries) {
+        if (!q.trim()) continue;
+        if (hasValidKey) {
+          try {
+            const gRes = await fetch(
+              `https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&key=${API_KEY}`
+            );
+            const gData = await gRes.json();
+            const loc = gData?.results?.[0]?.geometry?.location;
+            if (loc && typeof loc.lat === 'number' && typeof loc.lng === 'number') {
+              lat = loc.lat;
+              lng = loc.lng;
+              sourceLabel = 'Google Maps';
+              break;
+            }
+          } catch {
+            // fall through to Nominatim
+          }
+        }
+        try {
+          const nRes = await fetch(
+            `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=in&q=${encodeURIComponent(q)}`,
+            { headers: { Accept: 'application/json' } }
+          );
+          const nData = await nRes.json();
+          if (Array.isArray(nData) && nData[0]?.lat && nData[0]?.lon) {
+            lat = parseFloat(nData[0].lat);
+            lng = parseFloat(nData[0].lon);
+            sourceLabel = 'OpenStreetMap';
+            break;
+          }
+        } catch {
+          // try next fallback query
+        }
+      }
+
+      if (lat === null || lng === null || Number.isNaN(lat) || Number.isNaN(lng)) {
+        window.alert(`Could not automatically find GPS coordinates for FIR ${item.firNo}.`);
+        return;
+      }
+
+      const gr = `${lat.toFixed(6)},${lng.toFixed(6)}`;
+      if (item.id) {
+        const { error } = await supabase
+          .from('crime_records')
+          .update({ latitude: lat, longitude: lng, place_of_occurrence_gr: gr })
+          .eq('id', item.id);
+        if (error) throw error;
+      }
+
+      setData(prev =>
+        prev.map(r =>
+          (item.id && r.id === item.id) ||
+          (!item.id && r.firNo === item.firNo && r.policeStation === item.policeStation && r.district === item.district)
+            ? { ...r, lat, lng, placeOfOccurrenceGR: gr }
+            : r
+        )
+      );
+      window.alert(`GPS saved for FIR ${item.firNo} (${sourceLabel}): ${gr}`);
+    } catch (err: any) {
+      window.alert(`Failed to save GPS for FIR ${item.firNo}: ${err?.message || err}`);
+    } finally {
+      setFetchingGpsId(null);
+    }
+  };
 
   const toggleFilter = (setter: React.Dispatch<React.SetStateAction<string[]>>, val: string) => {
     if (val === 'All') {
@@ -1405,12 +1526,25 @@ export default function App() {
                     <h2 className="text-xl font-bold text-zinc-900">Crime Report</h2>
                     <p className="text-xs text-zinc-500 mt-1">Detailed list of filtered crime records</p>
                   </div>
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-3 flex-wrap">
+                    <div className="flex items-center gap-1.5 bg-white border border-zinc-200 rounded-xl px-3 py-1.5 shadow-sm">
+                      <span className="text-[10px] font-bold text-zinc-400 uppercase tracking-wider">Sort:</span>
+                      <select
+                        value={reportSort}
+                        onChange={(e) => setReportSort(e.target.value as any)}
+                        className="text-xs font-bold text-zinc-700 bg-transparent outline-none cursor-pointer"
+                      >
+                        <option value="date_desc">FIR Date (Newest First)</option>
+                        <option value="date_asc">FIR Date (Oldest First)</option>
+                        <option value="fir_asc">FIR No. (Ascending)</option>
+                        <option value="fir_desc">FIR No. (Descending)</option>
+                      </select>
+                    </div>
                     <button 
                       onClick={() => {
                         const csv = [
                           ['FIR No', 'FIR Date', 'Incident Date', 'District', 'Police Station', 'Category', 'Sections', 'Accused', 'Complainant', 'Address'].join(','),
-                          ...filteredData.map(d => [
+                          ...sortedReportData.map(d => [
                             `"${d.firNo}"`,
                             `"${d.firDate}"`,
                             `"${d.incidentDate}"`,
@@ -1441,7 +1575,7 @@ export default function App() {
                 </div>
                 <div className="h-[calc(100vh-300px)]">
                   <TableVirtuoso
-                    data={filteredData}
+                    data={sortedReportData}
                     className="w-full"
                     fixedHeaderContent={() => (
                       <tr className="bg-zinc-50 border-b border-zinc-100">
@@ -1473,6 +1607,16 @@ export default function App() {
                           <div className="text-xs font-bold text-zinc-900">{item.policeStation}</div>
                           <div className="text-[10px] text-zinc-500 mt-0.5">{item.district}</div>
                           <div className="text-[10px] text-zinc-400 mt-1 italic line-clamp-1">{item.address}</div>
+                          {item.lat && item.lng && !(item.lat === 0 && item.lng === 0) ? (
+                            <a
+                              href={`https://www.google.com/maps?q=${item.lat},${item.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[10px] font-mono text-emerald-600 hover:underline mt-0.5"
+                            >
+                              <MapPin size={9} /> {item.lat.toFixed(5)}, {item.lng.toFixed(5)}
+                            </a>
+                          ) : null}
                         </td>
                         <td className="px-6 py-4 border-b border-zinc-50">
                           <span className={cn(
@@ -1519,8 +1663,21 @@ export default function App() {
                             <RefreshCw size={14} />
                           </button>
                           <button
+                            onClick={() => handleFetchGPSForRow(item)}
+                            disabled={fetchingGpsId === (item.id || `${item.district}|${item.policeStation}|${item.firNo}`)}
+                            className="ml-1.5 px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 disabled:opacity-60 text-emerald-700 rounded-lg text-[10px] font-bold transition-colors inline-flex items-center gap-1 cursor-pointer"
+                            title="Auto-fetch GPS coordinates from FIR address and save"
+                          >
+                            {fetchingGpsId === (item.id || `${item.district}|${item.policeStation}|${item.firNo}`) ? (
+                              <RefreshCw size={12} className="animate-spin" />
+                            ) : (
+                              <Crosshair size={12} />
+                            )}
+                            Fetch GPS
+                          </button>
+                          <button
                             onClick={() => setViewingFIR(item)}
-                            className="ml-2 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[10px] font-bold transition-colors inline-flex items-center gap-1"
+                            className="ml-1.5 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[10px] font-bold transition-colors inline-flex items-center gap-1 cursor-pointer"
                             title="View or Download FIR"
                           >
                             <Download size={12} /> View / Download
