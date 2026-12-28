@@ -328,6 +328,7 @@ export default function App() {
   const [isEntryFormOpen, setIsEntryFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<FIRData | null>(null);
   const [viewingFIR, setViewingFIR] = useState<FIRData | null>(null);
+  const [isFiltersOpen, setIsFiltersOpen] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
   const [activePopup, setActivePopup] = useState<FIRData | null>(null);
   const [debugInfo, setDebugInfo] = useState<string | null>(null);
@@ -596,9 +597,21 @@ export default function App() {
   }, [data]);
 
   const allPoliceStations = useMemo(() => {
-    const uniquePS = Array.from(new Set(data.map(d => d.policeStation))).sort();
+    const scoped = selectedDistricts.includes('All')
+      ? data
+      : data.filter(d => selectedDistricts.includes(d.district));
+    const uniquePS = Array.from(new Set(scoped.map(d => d.policeStation))).sort();
     return ['All', ...uniquePS];
-  }, [data]);
+  }, [data, selectedDistricts]);
+
+  useEffect(() => {
+    if (!selectedPoliceStations.includes('All')) {
+      const valid = selectedPoliceStations.filter(ps => allPoliceStations.includes(ps));
+      if (valid.length !== selectedPoliceStations.length) {
+        setSelectedPoliceStations(valid.length > 0 ? valid : ['All']);
+      }
+    }
+  }, [selectedDistricts, allPoliceStations]);
 
   const allMonths = ['All', 'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -870,7 +883,27 @@ export default function App() {
             {/* Filters & Search */}
             {(data.length > 0 || view === 'map') && (
               <div className="space-y-4">
-                <div className="bg-white p-6 rounded-3xl border border-zinc-200 shadow-sm space-y-6">
+                <div className="bg-white rounded-3xl border border-zinc-200 shadow-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setIsFiltersOpen(prev => !prev)}
+                    className="w-full px-6 py-4 flex items-center justify-between hover:bg-zinc-50 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center gap-2.5">
+                      <Filter size={16} className="text-red-600" />
+                      <span className="text-xs font-black uppercase tracking-widest text-zinc-800">
+                        Filters & Search
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full bg-zinc-100 text-zinc-600 text-[10px] font-bold">
+                        {filteredData.length} / {data.length}
+                      </span>
+                    </div>
+                    <span className="text-xs font-bold text-zinc-500">
+                      {isFiltersOpen ? 'Hide Filters ▲' : 'Show Filters ▼'}
+                    </span>
+                  </button>
+                  {isFiltersOpen && (
+                  <div className="px-6 pb-6 pt-2 space-y-6 border-t border-zinc-100">
                   {/* Search Bar */}
                   <div className="relative">
                     <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-zinc-400" size={20} />
@@ -1044,6 +1077,8 @@ export default function App() {
                       <AlertTriangle size={14} />
                       Warning: {skippedCount} records were skipped because their dates could not be parsed. Check console for details.
                     </div>
+                  )}
+                  </div>
                   )}
                 </div>
               </div>
@@ -1443,6 +1478,9 @@ export default function App() {
                           <span className={cn(
                             "px-2 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-tighter",
                             item.category === 'Murder' ? "bg-red-100 text-red-600" :
+                            item.category === 'Organized Crime' ? "bg-fuchsia-100 text-fuchsia-700" :
+                            item.category === 'NDPS' ? "bg-violet-100 text-violet-700" :
+                            item.category === 'Arms Act' ? "bg-slate-200 text-slate-800" :
                             item.category === 'Culpable Homicide' ? "bg-rose-100 text-rose-600" :
                             item.category === 'Dacoity' ? "bg-orange-100 text-orange-600" :
                             item.category === 'Robbery' ? "bg-amber-100 text-amber-600" :

@@ -26,11 +26,14 @@ export interface FIRData {
 
 export type CrimeCategory = 
   | 'Murder' 
-  | 'Culpable Homicide'
+  | 'Culpable Homicide' 
+  | 'Organized Crime'
   | 'Robbery' 
   | 'Dacoity' 
   | 'Extortion'
   | 'Ransom' 
+  | 'NDPS'
+  | 'Arms Act'
   | 'Theft' 
   | 'Assault' 
   | 'Fraud' 
@@ -39,10 +42,13 @@ export type CrimeCategory =
 export const CRIME_CATEGORIES: CrimeCategory[] = [
   'Murder',
   'Culpable Homicide',
+  'Organized Crime',
   'Robbery',
   'Dacoity',
   'Extortion',
   'Ransom',
+  'NDPS',
+  'Arms Act',
   'Theft',
   'Assault',
   'Fraud',
