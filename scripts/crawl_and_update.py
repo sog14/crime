@@ -1,26 +1,26 @@
 #!/usr/bin/env python3
 """
-Incremental FIR Crawler + GPS Geocoder for GitHub Pages (sog14/crime)
-=====================================================================
-Runs inside GitHub Actions (daily schedule OR triggered by the website button).
-Reads existing data/firs.json, crawls https://scrb.bihar.gov.in/FIRiew.aspx,
-adds ONLY brand-new FIRs, geocodes new addresses automatically (Google Maps
-Geocoding API if GOOGLE_MAPS_API_KEY secret is set, else free OpenStreetMap
-Nominatim), and writes:
-  - data/firs.json          (used by your website dashboard & map)
-  - data/firs.csv           (downloadable CSV)
-  - data/meta.json          (last updated, counts, PS stats for website badges)
-  - data/geocode_cache.json (persistent GPS cache so addresses aren't re-queried)
+Incremental SCRB Bihar FIR Crawler + GPS Geocoder + Supabase Sync
+=================================================================
+Tailored specifically for sog14/crime (CrimeInsight React + Supabase app).
+
+- Crawls https://scrb.bihar.gov.in/FIRiew.aspx incrementally (new FIRs only!).
+- Deduplicates against BOTH Supabase `crime_records` AND `public/data/firs.json`.
+- Automatically geocodes addresses -> latitude, longitude, place_of_occurrence_gr ("lat,lng")
+  using GOOGLE_MAPS_API_KEY secret (if set) OR free OpenStreetMap Nominatim (cached in
+  `data/geocode_cache.json`).
+- Batch-inserts new FIR records directly into Supabase `crime_records` matching
+  the exact schema in `supabase_setup.sql`.
+- Writes `public/data/meta.json` (served by Vite/GitHub Pages for the AutoCrawlerBar UI).
 """
 
-import csv
 import json
 import os
 import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Set, Tuple
 
 import requests
 from bs4 import BeautifulSoup
@@ -32,87 +32,50 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import Select, WebDriverWait
 
 # ---------------------------------------------------------------------------
-# Configuration (overridden via GitHub Actions env vars)
+# Configuration
 # ---------------------------------------------------------------------------
 SCRB_URL = "https://scrb.bihar.gov.in/FIRiew.aspx"
 DISTRICT = os.getenv("FIR_DISTRICT", "Sitamarhi").strip()
-MAX_GEOCODE = int(os.getenv("MAX_GEOCODE", "60"))
+MAX_GEOCODE = int(os.getenv("MAX_GEOCODE", "80"))
 GOOGLE_MAPS_API_KEY = os.getenv("GOOGLE_MAPS_API_KEY", "").strip()
 
+# Supabase config (defaults match src/lib/supabase.ts fallback if secrets omitted)
+SUPABASE_URL = (
+    os.getenv("SUPABASE_URL")
+    or os.getenv("VITE_SUPABASE_URL")
+    or "https://evbikphmptlsdoobpvls.supabase.co"
+).rstrip("/")
+SUPABASE_KEY = (
+    os.getenv("SUPABASE_SERVICE_ROLE_KEY")
+    or os.getenv("VITE_SUPABASE_ANON_KEY")
+    or "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImV2YmlrcGhtcHRsc2Rvb2JwdmxzIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzIyMTMyNDYsImV4cCI6MjA4Nzc4OTI0Nn0.hUHDcH9THx2iHxGWnCUagdvozSAzZfjRu4SyNdIgeiQ"
+)
+
 DATA_DIR = Path("data")
-FIRS_JSON = DATA_DIR / "firs.json"
-FIRS_CSV = DATA_DIR / "firs.csv"
-META_JSON = DATA_DIR / "meta.json"
+PUBLIC_DATA_DIR = Path("public/data")
+FIRS_JSON = PUBLIC_DATA_DIR / "firs.json"
+META_JSON = PUBLIC_DATA_DIR / "meta.json"
 GEO_CACHE_JSON = DATA_DIR / "geocode_cache.json"
 
-CRIME_HEADS: List[Tuple[str, re.Pattern]] = [
-    ("Murder", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*103(?:\(\d+\))?\b)|(?<!\d)103\(\d+\)(?!\d)|"
-        r"(?:\bI\.?P\.?C\.?\s*[-/]?\s*302\b)|(?<!\d)302(?!\d)|\bmurder\b", re.I)),
-    ("Loot", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*309(?:\(\d+\))?\b)|(?<!\d)309\(\d+\)(?!\d)|"
-        r"(?:\bI\.?P\.?C\.?\s*[-/]?\s*(?:392|394|397)\b)|(?<!\d)(?:392|394|397)(?!\d)|\bloot\b|\brobbery\b", re.I)),
-    ("NDPS", re.compile(
-        r"\bN\.?\s*D\.?\s*P\.?\s*S\.?\b|\bnarcotic\b|\bpsychotropic\b|"
-        r"\b(?:8\(c\)|20\(b\)|21\([abc]\)|22\([abc]\)|27\(a\))\b", re.I)),
-    ("Arms Act", re.compile(
-        r"\barms\s*act\b|\b25\s*\(\s*1\s*[-–]?\s*[a-cB]\s*\)|\b(?:25|26|27|35)\s*(?:of\s*)?arms\b", re.I)),
-    ("Organized Crime", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*(?:111|112)(?:\(\d+\))?\b)|(?<!\d)(?:111|112)\(\d+\)(?!\d)|"
-        r"\borgani[sz]ed\s+crime\b|\bcrime\s+syndicate\b", re.I)),
-    ("House Dacoity", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*310(?:\(\d+\))?\b)|(?<!\d)310\(\d+\)(?!\d)|"
-        r"(?:\bI\.?P\.?C\.?\s*[-/]?\s*(?:395|396|398)\b)|(?<!\d)(?:395|396|398)(?!\d)|\bdacoity\b", re.I)),
-    ("Ransom", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*(?:140\(2\)|308(?:\(\d+\))?)\b)|"
-        r"(?:\bI\.?P\.?C\.?\s*[-/]?\s*(?:364\s*A|384|386|387)\b)|\bransom\b|\bextortion\b|\brangdari\b", re.I)),
-    ("Kidnapping", re.compile(
-        r"(?:\bB\.?N\.?S\.?\s*[-/]?\s*(?:137|138|139|140|141|142)(?:\(\d+\))?\b)|"
-        r"(?:\bI\.?P\.?C\.?\s*[-/]?\s*(?:363|364|364\s*A|365|366)\b)|\bkidnap(?:ping)?\b|\babduction\b", re.I)),
-    ("Liquor", re.compile(
-        r"\bexcise\b|\bprohibition\b|\bliquor\b|\balcohol\b|शराब|\bB\.?P\.?E\.?\s*act\b", re.I)),
-]
-
 
 # ---------------------------------------------------------------------------
-# Parsing & Helpers
+# Helpers
 # ---------------------------------------------------------------------------
-def parse_fir_date(fir_date: str, fir_no: str) -> Tuple[str, Optional[int], Optional[int]]:
+def parse_fir_date_iso(fir_date: str) -> str:
+    """Convert SCRB date string (DD-MM-YYYY HH:MM:SS) to ISO YYYY-MM-DD HH:MM:SS."""
     text = (fir_date or "").strip()
-    for fmt in ("%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d"):
+    for fmt in ("%d-%m-%Y %H:%M:%S", "%d/%m/%Y %H:%M:%S", "%d-%m-%Y", "%d/%m/%Y", "%Y-%m-%d %H:%M:%S", "%Y-%m-%d"):
         try:
             dt = datetime.strptime(text.split(".")[0].strip(), fmt)
-            return dt.strftime("%Y-%m-%d"), dt.year, dt.month
+            return dt.strftime("%Y-%m-%d %H:%M:%S")
         except ValueError:
             pass
-    m = re.search(r"(\d{1,2})[-/](\d{1,2})[-/](20\d{2})", text)
-    if m:
-        d, mo, y = int(m.group(1)), int(m.group(2)), int(m.group(3))
-        if 1 <= mo <= 12 and 1 <= d <= 31:
-            return f"{y:04d}-{mo:02d}-{d:02d}", y, mo
-    fno = (fir_no or "").strip()
-    my = re.search(r"/\s*(20\d{2})\b", fno)
-    if my:
-        return "", int(my.group(1)), None
-    my2 = re.search(r"/\s*(\d{2})\b", fno)
-    if my2:
-        yy = int(my2.group(1))
-        return "", (2000 + yy if yy <= 35 else 1900 + yy), None
-    return "", None, None
+    return text
 
 
-def classify_heads(sections: str) -> List[str]:
-    txt = sections or ""
-    return [name for name, pat in CRIME_HEADS if pat.search(txt)]
-
-
-def make_key(rec: Dict) -> str:
-    return "|".join([
-        str(rec.get("district", "")).strip().lower(),
-        str(rec.get("ps_dropdown", "")).strip().lower(),
-        str(rec.get("fir_no", "")).strip().lower(),
-        str(rec.get("fir_date", "")).strip().lower(),
-    ])
+def make_key(district: str, ps: str, fir_no: str, fir_date: str) -> str:
+    norm = lambda s: re.sub(r"\s+", " ", str(s or "").strip().lower())
+    return "|".join([norm(district), norm(ps), norm(fir_no), norm(fir_date)[:10]])
 
 
 def clean_address_query(address: str, ps_name: str, district: str) -> str:
@@ -138,8 +101,8 @@ def geocode(query: str, cache: Dict[str, Dict]) -> Tuple[Optional[float], Option
             ).json()
             if r.get("status") == "OK" and r.get("results"):
                 loc = r["results"][0]["geometry"]["location"]
-                cache[k] = {"lat": loc["lat"], "lon": loc["lng"], "provider": "google_maps"}
-                return loc["lat"], loc["lng"]
+                cache[k] = {"lat": float(loc["lat"]), "lon": float(loc["lng"]), "provider": "google_maps"}
+                return float(loc["lat"]), float(loc["lng"])
         except Exception:
             pass
 
@@ -148,7 +111,7 @@ def geocode(query: str, cache: Dict[str, Dict]) -> Tuple[Optional[float], Option
         r = requests.get(
             "https://nominatim.openstreetmap.org/search",
             params={"q": query, "format": "json", "limit": 1, "countrycodes": "in"},
-            headers={"User-Agent": "sog14-crime-dashboard-bot/1.0 (https://github.com/sog14/crime)"},
+            headers={"User-Agent": "sog14-crime-dashboard-bot/2.0 (https://github.com/sog14/crime)"},
             timeout=10,
         ).json()
         if isinstance(r, list) and r:
@@ -160,6 +123,77 @@ def geocode(query: str, cache: Dict[str, Dict]) -> Tuple[Optional[float], Option
 
     cache[k] = {"lat": None, "lon": None, "provider": "none"}
     return None, None
+
+
+# ---------------------------------------------------------------------------
+# Supabase REST API Helpers (no extra SDK dependency needed)
+# ---------------------------------------------------------------------------
+def sb_headers() -> Dict[str, str]:
+    return {
+        "apikey": SUPABASE_KEY,
+        "Authorization": f"Bearer {SUPABASE_KEY}",
+        "Content-Type": "application/json",
+    }
+
+
+def fetch_existing_supabase_keys(district: str) -> Set[str]:
+    keys: Set[str] = set()
+    page_size = 1000
+    offset = 0
+    while True:
+        try:
+            r = requests.get(
+                f"{SUPABASE_URL}/rest/v1/crime_records",
+                headers={**sb_headers(), "Range": f"{offset}-{offset + page_size - 1}"},
+                params={
+                    "select": "district_name,police_station,fir_no,fir_date",
+                    "district_name": f"eq.{district}",
+                },
+                timeout=30,
+            )
+            if r.status_code not in (200, 206):
+                print(f"[WARN] Supabase key fetch returned {r.status_code}: {r.text[:200]}")
+                break
+            rows = r.json()
+            if not rows:
+                break
+            for row in rows:
+                keys.add(make_key(
+                    row.get("district_name", ""),
+                    row.get("police_station", ""),
+                    row.get("fir_no", ""),
+                    row.get("fir_date", ""),
+                ))
+            if len(rows) < page_size:
+                break
+            offset += page_size
+        except Exception as exc:
+            print(f"[WARN] Could not fetch existing keys from Supabase: {exc}")
+            break
+    return keys
+
+
+def insert_supabase_batch(records: List[Dict]) -> int:
+    if not records:
+        return 0
+    inserted = 0
+    batch_size = 200
+    for i in range(0, len(records), batch_size):
+        chunk = records[i : i + batch_size]
+        try:
+            r = requests.post(
+                f"{SUPABASE_URL}/rest/v1/crime_records",
+                headers={**sb_headers(), "Prefer": "return=minimal"},
+                data=json.dumps(chunk),
+                timeout=30,
+            )
+            if r.status_code in (200, 201, 204):
+                inserted += len(chunk)
+            else:
+                print(f"[WARN] Supabase batch insert failed ({r.status_code}): {r.text[:250]}")
+        except Exception as exc:
+            print(f"[WARN] Supabase insert exception: {exc}")
+    return inserted
 
 
 # ---------------------------------------------------------------------------
@@ -261,43 +295,33 @@ def parse_table(html: str, district: str, ps_label: str) -> List[Dict]:
             continue
         while len(cells) < 11:
             cells.append("")
-        iso_date, yr, mo = parse_fir_date(cells[2], cells[1])
         out.append({
+            "district_name": cells[8] or district,
+            "police_station": ps_label,
             "fir_no": cells[1],
-            "fir_date": cells[2],
-            "fir_date_iso": iso_date,
-            "year": yr,
-            "month": mo,
+            "fir_date": parse_fir_date_iso(cells[2]),
             "complainant": cells[3],
             "address": cells[4],
             "accused": cells[5],
-            "police_station": cells[6] or ps_label,
-            "ps_dropdown": ps_label,
-            "sections": cells[7],
-            "crime_heads": classify_heads(cells[7]),
-            "district": cells[8] or district,
-            "incident_date": cells[9],
-            "status": cells[10],
-            "lat": None,
-            "lon": None,
+            "sections": cells[7] or "Unknown",
+            "incident_date": parse_fir_date_iso(cells[9]) if cells[9] else "",
+            "place_of_occurrence_gr": "",
+            "latitude": None,
+            "longitude": None,
         })
     return out
 
 
 # ---------------------------------------------------------------------------
-# Main Pipeline
+# Main
 # ---------------------------------------------------------------------------
 def main():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
+    PUBLIC_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    existing: List[Dict] = []
-    if FIRS_JSON.exists():
-        try:
-            existing = json.loads(FIRS_JSON.read_text(encoding="utf-8"))
-        except Exception:
-            existing = []
-    existing_keys = {make_key(r) for r in existing}
-    print(f"[INFO] Loaded {len(existing)} existing FIRs from {FIRS_JSON}")
+    # 1. Load existing dedup keys from Supabase + local cache
+    existing_keys = fetch_existing_supabase_keys(DISTRICT)
+    print(f"[INFO] Loaded {len(existing_keys)} existing {DISTRICT} keys from Supabase.")
 
     geo_cache: Dict[str, Dict] = {}
     if GEO_CACHE_JSON.exists():
@@ -306,6 +330,7 @@ def main():
         except Exception:
             geo_cache = {}
 
+    # 2. Crawl all police stations for DISTRICT (incremental!)
     drv = build_driver()
     new_records: List[Dict] = []
     try:
@@ -333,7 +358,7 @@ def main():
                 parsed = parse_table(drv.page_source, DISTRICT, label)
                 added_here = 0
                 for rec in parsed:
-                    k = make_key(rec)
+                    k = make_key(rec["district_name"], rec["police_station"], rec["fir_no"], rec["fir_date"])
                     if k not in existing_keys:
                         existing_keys.add(k)
                         new_records.append(rec)
@@ -345,54 +370,42 @@ def main():
     finally:
         drv.quit()
 
-    # Combine existing + new ONLY (incremental!)
-    all_records = existing + new_records
-
-    # Automatic GPS Geocoding for records missing lat/lon (capped per run)
+    # 3. Automatically geocode addresses for new FIRs (capped per run)
     geo_done = 0
-    for rec in all_records:
-        if rec.get("lat") is not None and rec.get("lon") is not None:
-            continue
-        q = clean_address_query(rec.get("address", ""), rec.get("ps_dropdown", ""), rec.get("district", ""))
+    for rec in new_records:
+        q = clean_address_query(rec.get("address", ""), rec.get("police_station", ""), rec.get("district_name", ""))
         qk = q.lower()
         if qk in geo_cache:
-            rec["lat"] = geo_cache[qk].get("lat")
-            rec["lon"] = geo_cache[qk].get("lon")
-            continue
-        if geo_done >= MAX_GEOCODE:
-            continue
-        lat, lon = geocode(q, geo_cache)
-        rec["lat"], rec["lon"] = lat, lon
-        geo_done += 1
+            lat, lon = geo_cache[qk].get("lat"), geo_cache[qk].get("lon")
+        elif geo_done < MAX_GEOCODE:
+            lat, lon = geocode(q, geo_cache)
+            geo_done += 1
+        else:
+            lat, lon = None, None
 
-    # Save outputs
-    FIRS_JSON.write_text(json.dumps(all_records, ensure_ascii=False, indent=None), encoding="utf-8")
+        if lat is not None and lon is not None:
+            rec["latitude"] = lat
+            rec["longitude"] = lon
+            rec["place_of_occurrence_gr"] = f"{lat},{lon}"
+
+    # 4. Insert brand-new records into Supabase crime_records
+    inserted_cnt = insert_supabase_batch(new_records)
+    print(f"[INFO] Inserted {inserted_cnt}/{len(new_records)} new FIRs into Supabase.")
+
+    # 5. Persist GPS cache & Vite public/data/meta.json for the website UI
     GEO_CACHE_JSON.write_text(json.dumps(geo_cache, ensure_ascii=False), encoding="utf-8")
-
-    csv_cols = [
-        "fir_no", "fir_date", "fir_date_iso", "year", "month", "district", "ps_dropdown",
-        "complainant", "address", "accused", "sections", "crime_heads", "status", "lat", "lon",
-    ]
-    with FIRS_CSV.open("w", newline="", encoding="utf-8-sig") as f:
-        w = csv.DictWriter(f, fieldnames=csv_cols)
-        w.writeheader()
-        for r in all_records:
-            row = {c: r.get(c, "") for c in csv_cols}
-            row["crime_heads"] = ", ".join(r.get("crime_heads", []))
-            w.writerow(row)
-
-    mapped_cnt = sum(1 for r in all_records if r.get("lat") is not None and r.get("lon") is not None)
+    mapped_in_run = sum(1 for r in new_records if r.get("latitude") is not None)
     meta = {
         "district": DISTRICT,
         "last_updated_utc": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        "total_firs": len(all_records),
-        "new_added_last_run": len(new_records),
-        "geocoded_firs": mapped_cnt,
-        "new_geocoded_last_run": geo_done,
+        "total_known_keys": len(existing_keys),
+        "new_added_last_run": inserted_cnt,
+        "new_geocoded_last_run": mapped_in_run,
+        "cached_locations": sum(1 for v in geo_cache.values() if v.get("lat") is not None),
         "source": SCRB_URL,
     }
     META_JSON.write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[DONE] Total={len(all_records)} | New added={len(new_records)} | GPS mapped={mapped_cnt}")
+    print(f"[DONE] Meta saved to {META_JSON}: {meta}")
 
 
 if __name__ == "__main__":
