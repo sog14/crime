@@ -22,5 +22,13 @@
     "police_station": "Bajpatti PS",
     "fir_no": "221/26",
     "updated_at": "2026-12-28 18:25:58 UTC"
+  },
+  "sheohar|puruahiyaps|280/26": {
+    "file": "./downloads/Sheohar_Puruahiya_PS_280_26.html",
+    "status": "html_snapshot",
+    "district": "Sheohar",
+    "police_station": "Puruahiya PS",
+    "fir_no": "280/26",
+    "updated_at": "2026-12-28 18:30:42 UTC"
   }
 }
