@@ -5,17 +5,17 @@ on:
   schedule:
     - cron: "30 1 * * *"
 
-  # Triggered manually from GitHub OR from the "Crawl Now" button on sog14.github.io/crime/
+  # Triggered manually from GitHub OR from the "Crawl / Update Now" button in CrimeInsight
   workflow_dispatch:
     inputs:
       district:
-        description: "District to crawl (e.g., Sitamarhi)"
+        description: "District to crawl (Sitamarhi or Sheohar)"
         required: false
         default: "Sitamarhi"
       max_geocode:
         description: "Max new addresses to geocode per run"
         required: false
-        default: "60"
+        default: "80"
 
 permissions:
   contents: write
@@ -38,7 +38,7 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Set up Chrome (for Selenium headless crawling)
+      - name: Set up Chrome (headless Selenium)
         uses: browser-actions/setup-chrome@v1
 
       - name: Install Python dependencies
@@ -46,22 +46,25 @@ jobs:
           pip install --upgrade pip
           pip install selenium beautifulsoup4 lxml requests
 
-      - name: Run incremental FIR crawler & GPS geocoder
+      - name: Run incremental SCRB FIR crawler, GPS geocoder & Supabase sync
         env:
           FIR_DISTRICT: ${{ github.event.inputs.district || 'Sitamarhi' }}
-          MAX_GEOCODE: ${{ github.event.inputs.max_geocode || '60' }}
+          MAX_GEOCODE: ${{ github.event.inputs.max_geocode || '80' }}
+          VITE_SUPABASE_URL: ${{ secrets.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_ANON_KEY: ${{ secrets.VITE_SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
           GOOGLE_MAPS_API_KEY: ${{ secrets.GOOGLE_MAPS_API_KEY }}
         run: |
           python scripts/crawl_and_update.py
 
-      - name: Commit and push updated FIR data to GitHub
+      - name: Commit updated metadata & GPS cache to GitHub
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/
+          git add public/data/ data/
           if git diff --cached --quiet; then
-            echo "No new FIR changes to commit."
+            echo "No new FIR metadata changes to commit."
           else
-            git commit -m "chore: auto-update FIR data ($(date -u '+%Y-%m-%d %H:%M UTC'))"
+            git commit -m "chore: auto-update FIR crawl metadata ($(date -u '+%Y-%m-%d %H:%M UTC'))"
             git push
           fi
