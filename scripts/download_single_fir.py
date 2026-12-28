@@ -68,12 +68,16 @@ def build_driver() -> webdriver.Chrome:
     return drv
 
 
+def _norm(s: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(s or "").strip().lower())
+
+
 def find_select_by_option(drv, text: str):
-    target = text.strip().lower()
+    target = _norm(text)
     for el in drv.find_elements(By.TAG_NAME, "select"):
         try:
             for opt in Select(el).options:
-                if opt.text.strip().lower() == target:
+                if _norm(opt.text) == target:
                     return el
         except StaleElementReferenceException:
             continue
@@ -122,7 +126,9 @@ def select_district(drv, district: str):
     if dist_el is None:
         raise RuntimeError(f"District '{district}' not found on SCRB portal.")
     old_ps = find_ps_select(drv, dist_el)
-    Select(dist_el).select_by_visible_text(district)
+    target_norm = _norm(district)
+    matched_lbl = next((o.text.strip() for o in Select(dist_el).options if _norm(o.text) == target_norm), district)
+    Select(dist_el).select_by_visible_text(matched_lbl)
     if old_ps is not None:
         try:
             WebDriverWait(drv, 12).until(EC.staleness_of(old_ps))
