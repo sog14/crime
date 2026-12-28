@@ -7,7 +7,7 @@ import { format } from 'date-fns';
 import { supabase } from '../lib/supabase';
 import { LocationPicker } from './LocationPicker';
 import { flexibleParseDate } from '../utils/crimeUtils';
-import { DISTRICTS, POLICE_STATIONS } from '../constants';
+import { ALL_BIHAR_DISTRICTS, POLICE_STATIONS } from '../constants';
 import { getAutocompleteSuggestions, getPlaceDetails, AutocompleteSuggestion } from '../utils/rapidPlaces';
 
 const crimeSchema = z.object({
@@ -220,19 +220,27 @@ export function CrimeEntryForm({ onClose, onSuccess, initialData }: CrimeEntryFo
                     {...register('district_name')} 
                     className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl px-4 py-3 text-sm font-semibold outline-none focus:ring-4 focus:ring-red-500/10 focus:border-red-500 transition-all appearance-none"
                   >
-                    {DISTRICTS.map(d => <option key={d} value={d}>{d}</option>)}
+                    {ALL_BIHAR_DISTRICTS.map(d => <option key={d} value={d}>{d}</option>)}
                   </select>
                   {errors.district_name && <p className="text-[10px] text-red-500 font-bold">{errors.district_name.message}</p>}
                 </div>
                 <div className="space-y-2">
                   <label className="text-[10px] font-black text-zinc-400 uppercase tracking-[0.2em]">Police Station</label>
-                  <select 
-                    {...register('police_station')} 
-                    className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl px-4 py-3 text-sm font-semibold outline-none focus:ring-4 focus:ring-red-500/10 focus:border-red-500 transition-all appearance-none"
-                  >
-                    <option value="">Select Police Station</option>
-                    {availablePS.map(ps => <option key={ps} value={ps}>{ps}</option>)}
-                  </select>
+                  {availablePS.length > 0 ? (
+                    <select 
+                      {...register('police_station')} 
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl px-4 py-3 text-sm font-semibold outline-none focus:ring-4 focus:ring-red-500/10 focus:border-red-500 transition-all appearance-none"
+                    >
+                      <option value="">Select Police Station</option>
+                      {availablePS.map(ps => <option key={ps} value={ps}>{ps}</option>)}
+                    </select>
+                  ) : (
+                    <input
+                      {...register('police_station')}
+                      className="w-full bg-zinc-50 border border-zinc-200 rounded-2xl px-4 py-3 text-sm font-semibold outline-none focus:ring-4 focus:ring-red-500/10 focus:border-red-500 transition-all"
+                      placeholder="Enter Police Station name"
+                    />
+                  )}
                   {errors.police_station && <p className="text-[10px] text-red-500 font-bold">{errors.police_station.message}</p>}
                 </div>
               </div>
