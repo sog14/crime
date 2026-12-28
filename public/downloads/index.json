@@ -14,5 +14,13 @@
     "police_station": "Sheohar PS",
     "fir_no": "486/25",
     "updated_at": "2026-12-28 18:04:26 UTC"
+  },
+  "sitamarhi|bajpattips|221/26": {
+    "file": "./downloads/Sitamarhi_Bajpatti_PS_221_26.html",
+    "status": "html_snapshot",
+    "district": "Sitamarhi",
+    "police_station": "Bajpatti PS",
+    "fir_no": "221/26",
+    "updated_at": "2026-12-28 18:22:52 UTC"
   }
 }
