@@ -1,8 +1,12 @@
 {
-  "district": "Sitamarhi",
-  "last_updated_utc": "Pending first crawl",
-  "total_known_keys": 0,
-  "new_added_last_run": 0,
+  "district": "Sheohar",
+  "last_updated_utc": "2026-12-28 20:13:47 UTC",
+  "total_scraped_last_run": 18413,
+  "total_known_keys": 17894,
+  "new_added_last_run": 17892,
+  "skipped_duplicates_last_run": 0,
   "new_geocoded_last_run": 0,
-  "cached_locations": 0
+  "failed_stations": [],
+  "cached_locations": 0,
+  "source": "https://scrb.bihar.gov.in/FIRiew.aspx"
 }
