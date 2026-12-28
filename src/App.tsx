@@ -48,6 +48,7 @@ import { categorizeCrime, flexibleParseDate } from './utils/crimeUtils';
 import { cn } from './lib/utils';
 import { supabase } from './lib/supabase';
 import { CrimeEntryForm } from './components/CrimeEntryForm';
+import { AutoCrawlerBar } from './components/AutoCrawlerBar';
 
 const COLORS = ['#ef4444', '#f97316', '#f59e0b', '#10b981', '#3b82f6', '#6366f1', '#8b5cf6', '#ec4899'];
 
@@ -325,6 +326,7 @@ export default function App() {
   const [showAllMarkers, setShowAllMarkers] = useState(false);
   const [isEntryFormOpen, setIsEntryFormOpen] = useState(false);
   const [editingRecord, setEditingRecord] = useState<FIRData | null>(null);
+  const [viewingFIR, setViewingFIR] = useState<FIRData | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [activePopup, setActivePopup] = useState<FIRData | null>(null);
   const [debugInfo, setDebugInfo] = useState<string | null>(null);
@@ -856,6 +858,7 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-7xl mx-auto w-full p-6 space-y-6">
+        <AutoCrawlerBar onSyncComplete={fetchSupabaseData} />
         {isLoading && data.length === 0 ? (
           <div className="h-[70vh] flex flex-col items-center justify-center text-center space-y-6">
             <RefreshCw className="animate-spin text-zinc-400" size={40} />
@@ -1476,6 +1479,13 @@ export default function App() {
                           >
                             <RefreshCw size={14} />
                           </button>
+                          <button
+                            onClick={() => setViewingFIR(item)}
+                            className="ml-2 px-2.5 py-1.5 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-[10px] font-bold transition-colors inline-flex items-center gap-1"
+                            title="View or Download FIR"
+                          >
+                            <Download size={12} /> View / Download
+                          </button>
                         </td>
                       </>
                     )}
@@ -1949,6 +1959,70 @@ export default function App() {
           )
         )}
       </AnimatePresence>
+      {viewingFIR && (
+        <div className="fixed inset-0 z-[100] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-2xl w-full overflow-hidden border border-zinc-200">
+            <div className="bg-zinc-900 text-white px-6 py-4 flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-bold">FIR #{viewingFIR.firNo}</h3>
+                <p className="text-xs text-zinc-400">{viewingFIR.policeStation} • {viewingFIR.district}</p>
+              </div>
+              <button
+                onClick={() => setViewingFIR(null)}
+                className="text-zinc-400 hover:text-white text-sm font-bold px-2 py-1"
+              >
+                Close ✕
+              </button>
+            </div>
+            <div className="p-6 space-y-3 text-sm text-zinc-800">
+              <div className="grid grid-cols-2 gap-3 bg-zinc-50 p-4 rounded-2xl border border-zinc-100">
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">FIR Date</span>{flexibleParseDate(viewingFIR.firDate) ? format(flexibleParseDate(viewingFIR.firDate)!, 'dd MMM yyyy, hh:mm a') : viewingFIR.firDate}</div>
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Incident Date</span>{flexibleParseDate(viewingFIR.incidentDate) ? format(flexibleParseDate(viewingFIR.incidentDate)!, 'dd MMM yyyy, hh:mm a') : viewingFIR.incidentDate}</div>
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Category</span>{viewingFIR.category}</div>
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">GPS (GR)</span>{viewingFIR.placeOfOccurrenceGR || `${viewingFIR.lat}, ${viewingFIR.lng}`}</div>
+              </div>
+              <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Sections</span><p className="font-mono text-xs bg-zinc-50 p-2.5 rounded-xl border border-zinc-100">{viewingFIR.sections}</p></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Complainant</span><p className="text-xs">{viewingFIR.complainant || 'N/A'}</p></div>
+                <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Accused</span><p className="text-xs">{viewingFIR.accused || 'N/A'}</p></div>
+              </div>
+              <div><span className="text-[10px] font-bold text-zinc-400 uppercase block">Address</span><p className="text-xs">{viewingFIR.address || 'N/A'}</p></div>
+            </div>
+            <div className="bg-zinc-50 px-6 py-4 flex flex-wrap items-center justify-end gap-2 border-t border-zinc-100">
+              <button
+                onClick={() => {
+                  navigator.clipboard?.writeText(viewingFIR.firNo);
+                  window.open('https://scrb.bihar.gov.in/FIRiew.aspx', '_blank', 'noopener,noreferrer');
+                }}
+                className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+              >
+                <Globe size={14} /> Copy FIR No. & Open SCRB Portal
+              </button>
+              <button
+                onClick={() => {
+                  const headers = ['FIR No','FIR Date','Incident Date','District','Police Station','Category','Sections','Complainant','Accused','Address','GPS'];
+                  const vals = [viewingFIR.firNo,viewingFIR.firDate,viewingFIR.incidentDate,viewingFIR.district,viewingFIR.policeStation,viewingFIR.category,viewingFIR.sections,viewingFIR.complainant,viewingFIR.accused,viewingFIR.address,viewingFIR.placeOfOccurrenceGR];
+                  const csv = headers.join(',') + '\n' + vals.map(v => '"' + String(v || '').replace(/"/g, '""') + '"').join(',');
+                  const blob = new Blob(['\uFEFF' + csv], { type: 'text/csv;charset=utf-8;' });
+                  const a = document.createElement('a');
+                  a.href = URL.createObjectURL(blob);
+                  a.download = `FIR_${String(viewingFIR.firNo).replace(/[^a-zA-Z0-9_-]/g, '_')}.csv`;
+                  a.click();
+                }}
+                className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-bold flex items-center gap-1.5"
+              >
+                <Download size={14} /> Download CSV
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="px-4 py-2 bg-zinc-900 hover:bg-zinc-800 text-white rounded-xl text-xs font-bold"
+              >
+                Print / Save PDF
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

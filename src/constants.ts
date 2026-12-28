@@ -1,5 +1,18 @@
 export const DISTRICTS = ['Sitamarhi', 'Sheohar'] as const;
 
+export const ALL_BIHAR_DISTRICTS = [
+  'Arariya', 'Arwal', 'ATS', 'Aurangabad', 'Bagaha', 'Banka', 'Begusarai',
+  'Bhabhua', 'Bhagalpur', 'Bhojpur', 'Buxar', 'CID (Patna)', 'Darbhanga',
+  'East Champaran', 'Economic Offence Unit (EOU)', 'Gaya', 'Gopalganj',
+  'Jamui', 'Jehanabad', 'Katihar', 'Khagaria', 'Kishanganj', 'Lakhisarai',
+  'Madhepura', 'Madhubani', 'Munger', 'Muzaffarpur', 'Nalanda', 'Naugachhia',
+  'Nawada', 'Other', 'Patna', 'Purnia', 'Rail Jamalpur', 'Rail Katihar',
+  'Rail Muzaffarpur', 'Rail Patna', 'Rohtas', 'Saharsa', 'Samastipur',
+  'Saran', 'Sheikhpura', 'Sheohar', 'Sitamarhi', 'Siwan',
+  'Spl.Vigilance Unit (SVU)', 'Supaul', 'Vaishali',
+  'Vigilance Investigation Bureau (VIB)', 'West Champaran'
+] as const;
+
 export const POLICE_STATIONS: Record<string, string[]> = {
   'Sitamarhi': [
     'Sitamarhi Nagar PS', 'Dumra PS', 'Riga PS', 'Bairgania PS', 'Majorganj PS', 
