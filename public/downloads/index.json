@@ -30,5 +30,13 @@
     "police_station": "Puruahiya PS",
     "fir_no": "280/26",
     "updated_at": "2026-12-28 18:30:42 UTC"
+  },
+  "sheohar|fatapurps|67/26": {
+    "file": "./downloads/Sheohar_Fatapur_PS_67_26.html",
+    "status": "html_snapshot",
+    "district": "Sheohar",
+    "police_station": "Fatapur PS",
+    "fir_no": "67/26",
+    "updated_at": "2026-12-28 18:33:11 UTC"
   }
 }
