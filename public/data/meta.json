@@ -1,8 +1,8 @@
 {
   "district": "Sheohar",
-  "last_updated_utc": "2026-12-28 17:48:30 UTC",
-  "total_known_keys": 17884,
-  "new_added_last_run": 17884,
+  "last_updated_utc": "2026-12-28 18:46:14 UTC",
+  "total_known_keys": 20003,
+  "new_added_last_run": 9739,
   "new_geocoded_last_run": 0,
   "cached_locations": 0,
   "source": "https://scrb.bihar.gov.in/FIRiew.aspx"
