@@ -1,11 +1,11 @@
 {
   "district": "Sitamarhi",
-  "last_updated_utc": "2026-12-29 06:43:27 UTC",
-  "total_scraped_last_run": 82167,
-  "total_known_keys": 99835,
-  "new_added_last_run": 81939,
+  "last_updated_utc": "2026-12-29 08:59:23 UTC",
+  "total_scraped_last_run": 82171,
+  "total_known_keys": 99839,
+  "new_added_last_run": 4,
   "skipped_duplicates_last_run": 0,
-  "new_geocoded_last_run": 306,
+  "new_geocoded_last_run": 0,
   "failed_stations": [],
   "cached_locations": 2,
   "source": "https://scrb.bihar.gov.in/FIRiew.aspx"
